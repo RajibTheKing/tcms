@@ -16,7 +16,6 @@ vcu:
 vehicle:
   backend: mock                 # mock | gazebo | physical
   rate_hz: 50
-  watchdog_s: 0.3               # VCU silent for this long -> emergency brake
   mock:
     max_accel: 0.8
     max_brake: 1.2

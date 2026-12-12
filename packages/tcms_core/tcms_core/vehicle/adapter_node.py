@@ -1,9 +1,7 @@
 """Vehicle adapter: the only node that touches the vehicle (simulated or physical).
 
-Applies the VCU's command every cycle and publishes the raw vehicle state. If the
-VCU goes silent, it applies an emergency brake by itself (watchdog).
+Applies the VCU's command and publishes the raw vehicle state.
 """
-import time
 
 from rclpy.node import Node
 
@@ -35,27 +33,17 @@ class VehicleAdapterNode(Node):
     def __init__(self):
         super().__init__("vehicle_adapter")
         cfg = load_config()["vehicle"]
-        self._watchdog_s = cfg["watchdog_s"]
         self._backend = create_backend(self, cfg)
-        self._cmd = None
-        self._cmd_time = 0.0
 
         self._state_pub = self.create_publisher(VehicleState, topics.VEHICLE_STATE_RAW, topics.CONTROL_QOS)
         self.create_subscription(VehicleCommand, topics.VEHICLE_COMMAND, self._on_command, topics.CONTROL_QOS)
         self.create_timer(1.0 / cfg["rate_hz"], self._cycle)
 
     def _on_command(self, msg):
-        self._cmd = Command(speed_mps=msg.speed_mps)
-        self._cmd_time = time.monotonic()
+        cmd = Command(speed_mps=msg.speed_mps)
+        self._backend.apply(cmd)
 
     def _cycle(self):
-        vcu_silent = self._cmd is None or time.monotonic() - self._cmd_time > self._watchdog_s
-        if vcu_silent:
-            self.get_logger().warning("VCU silent, applying emergency brake", throttle_duration_sec=2.0)
-            self._backend.apply(EMERGENCY_BRAKE)
-        else:
-            self._backend.apply(self._cmd)
-
         state = self._backend.read_state()
         if state is None:
             return  # no feedback from the vehicle: stay silent, the VCU and monitor notice

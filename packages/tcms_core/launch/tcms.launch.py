@@ -1,7 +1,6 @@
 """Starts every TCMS node as its own process; settings come from tcms.yaml.
 
-Respawn brings a crashed node back. While the VCU is down, the vehicle adapter's
-watchdog keeps the vehicle braked.
+Respawn brings a crashed node back.
 """
 from launch import LaunchDescription
 from launch_ros.actions import Node
