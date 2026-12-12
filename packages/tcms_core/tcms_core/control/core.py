@@ -1,25 +1,18 @@
-"""Vehicle control unit logic: who may drive, how hard, and what to do when unsure.
+"""Vehicle control unit logic: who may drive and at what speed.
 
 Rules:
   * One client at a time holds control; commands from anyone else are ignored.
   * Control is only granted at standstill. It ends only by release or emergency stop,
     never by another client. The last command stays active until a new one arrives.
-  * No holder, no command yet, or stale vehicle state -> brake.
+  * No holder, no command yet, or stale vehicle state -> stop (speed 0).
   * Emergency stop works for any client, stays latched and drops control.
     It can only be reset at standstill.
 """
-import math
 import time
 
 from tcms import protocol
 
 from ..models import Command
-
-
-def clamp01(value, default):
-    if not math.isfinite(value):
-        return default
-    return min(1.0, max(0.0, value))
 
 
 class VehicleControlUnit:
@@ -100,8 +93,6 @@ class VehicleControlUnit:
     def _is_holder(self, client_id):
         return self.mode != "NONE" and client_id == self.client_id
 
-    # --- periodic step -------------------------------------------------------
-
     def step(self):
         """Returns the command for the vehicle. Call at a fixed rate."""
         state_ok = self._state_is_fresh()
@@ -109,34 +100,18 @@ class VehicleControlUnit:
 
         if self.estop:
             self.source = "ESTOP"
-            return Command(traction=0.0, brake=1.0, direction="NEUTRAL", emergency_stop=True)
+            return Command(speed_mps=0.0)
 
         if self.mode == "NONE" or self._cmd is None or not state_ok:
             self.source = "SAFE"
-            return Command(traction=0.0, brake=self._cfg["safe_brake"], direction="NEUTRAL")
+            return Command(speed_mps=0.0)
 
         self.source = self.mode
-        return self._limit(self._cmd, self._state)
-
-    def _limit(self, cmd, state):
-        """Make the client's command safe for the current vehicle state."""
-        traction = clamp01(cmd.traction, default=0.0)
-        brake = clamp01(cmd.brake, default=1.0)  # invalid brake value -> full brake
-        direction = cmd.direction if cmd.direction in protocol.DIRECTIONS else "NEUTRAL"
-        moving = state.speed_mps > self._cfg["standstill_speed_mps"]
-
-        if brake > 0.0:
-            traction = 0.0  # brake wins
-        if moving and direction != state.direction:
-            direction = state.direction  # no reversing while moving
-            traction = 0.0
-        if direction == "NEUTRAL" or state.speed_mps >= self._cfg["max_speed_mps"]:
-            traction = 0.0
-        return Command(traction, brake, direction)
+        return self._cmd
 
     def _state_is_fresh(self):
         age = self._clock() - self._state_time
         return self._state is not None and age <= self._cfg["state_timeout_s"]
 
     def _is_stopped(self):
-        return self._state_is_fresh() and self._state.speed_mps <= self._cfg["standstill_speed_mps"]
+        return self._state_is_fresh() and abs(self._state.speed_mps) <= self._cfg["standstill_speed_mps"]

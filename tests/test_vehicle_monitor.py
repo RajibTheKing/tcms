@@ -28,16 +28,10 @@ def run(backend, cmd, seconds, dt=0.02):
 
 
 def test_mock_vehicle_accelerates_and_brakes(backend):
-    moving = run(backend, Command(1.0, 0.0, "FORWARD"), 3.0)
-    assert moving.speed_mps > 1.0 and moving.direction == "FORWARD"
-    stopped = run(backend, Command(0.0, 1.0, "FORWARD"), 5.0)
+    moving = run(backend, Command(speed_mps=1.0), 3.0)
+    assert moving.speed_mps > 0.9 and moving.direction == "FORWARD"
+    stopped = run(backend, Command(speed_mps=0.0), 5.0)
     assert stopped.speed_mps == 0.0
-
-
-def test_mock_emergency_stop_overrides_traction(backend):
-    run(backend, Command(1.0, 0.0, "FORWARD"), 3.0)
-    state = run(backend, Command(1.0, 0.0, "FORWARD", emergency_stop=True), 5.0)
-    assert state.speed_mps == 0.0 and state.emergency_stop
 
 
 def test_health_evaluation():

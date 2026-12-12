@@ -27,8 +27,8 @@ def main():
             sys.exit("control denied: " + tcms.last_reason)
         try:
             while True:
-                print("sending traction=0.4 brake=0.0 dir=FORWARD (Ctrl+C to release control and brake)...")
-                tcms.send_command({"traction": 0.4, "brake": 0.0, "direction": "FORWARD"})  # stays active
+                print("sending speed_mps=0.4 (Ctrl+C to release control and brake)...")
+                tcms.send_command({"speed_mps": 0.4})  # stays active
                 time.sleep(5.0)
 
         except KeyboardInterrupt:

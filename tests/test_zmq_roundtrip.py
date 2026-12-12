@@ -73,11 +73,11 @@ def test_control_command_and_publish_roundtrip(stack):
             assert not other.request_control("REMOTE")
             assert other.last_reason == "HELD_BY_MANUAL"
 
-        client.send_command({"traction": 0.3, "brake": 0.0, "direction": "FORWARD"})
+        client.send_command({"speed_mps": 0.3})
 
         def applied():
             with lock:
-                return vcu.step() == Command(0.3, 0.0, "FORWARD")
+                return vcu.step() == Command(speed_mps=0.3)
         assert wait_for(applied)
 
         # PUB/SUB has a join delay: keep publishing until the client sees data.
@@ -95,9 +95,9 @@ def test_invalid_command_is_rejected_client_side(stack):
     endpoint, *_ = stack
     with TCMSClient(endpoint) as client:
         with pytest.raises(ValueError):
-            client.send_command({"traction": 2.0, "brake": 0.0, "direction": "FORWARD"})
+            client.send_command({"speed_mps": -1.0})
         with pytest.raises(ValueError):
-            client.send_command({"traction": 0.1, "brake": 0.0, "direction": "SIDEWAYS"})
+            client.send_command({})
 
 
 def test_request_sent_before_server_is_up_is_delivered():

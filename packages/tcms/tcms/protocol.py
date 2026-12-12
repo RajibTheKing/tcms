@@ -40,14 +40,9 @@ def validate_command(raw):
     if not isinstance(raw, dict):
         raise ValueError("command must be a dict")
     try:
-        traction = float(raw["traction"])
-        brake = float(raw["brake"])
+        speed_mps = float(raw["speed_mps"])
     except (KeyError, TypeError, ValueError):
-        raise ValueError("'traction' and 'brake' are required numbers")
-    for name, value in (("traction", traction), ("brake", brake)):
-        if not math.isfinite(value) or not 0.0 <= value <= 1.0:
-            raise ValueError("'%s' must be within [0, 1]" % name)
-    direction = raw.get("direction")
-    if direction not in DIRECTIONS:
-        raise ValueError("'direction' must be one of %s" % (DIRECTIONS,))
-    return {"traction": traction, "brake": brake, "direction": direction}
+        raise ValueError("'speed_mps' is required and must be a number")
+    if not math.isfinite(speed_mps) or speed_mps < 0.0:
+        raise ValueError("'speed_mps' must be a non-negative number")
+    return {"speed_mps": speed_mps}

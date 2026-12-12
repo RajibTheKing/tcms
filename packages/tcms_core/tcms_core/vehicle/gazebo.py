@@ -2,7 +2,7 @@
 
 ASSUMPTION - adapt to the real simulation interface (this is the only file that
 should need to change):
-  * commands go out as std_msgs/Float32MultiArray [traction, brake, direction_sign]
+  * commands go out as std_msgs/Float32MultiArray [speed_mps]
   * the speed comes from nav_msgs/Odometry (twist.twist.linear.x)
 Bridge the Gazebo topics with ros_gz_bridge in the simulation's own launch file.
 """
@@ -12,8 +12,6 @@ from nav_msgs.msg import Odometry
 from std_msgs.msg import Float32MultiArray
 
 from ..models import Command, VehicleState
-
-DIRECTION_SIGN = {"FORWARD": 1.0, "REVERSE": -1.0, "NEUTRAL": 0.0}
 
 
 class GazeboBackend:
@@ -32,9 +30,8 @@ class GazeboBackend:
 
     def apply(self, cmd):
         self._cmd = cmd
-        traction, brake = (0.0, 1.0) if cmd.emergency_stop else (cmd.traction, cmd.brake)
         msg = Float32MultiArray()
-        msg.data = [float(traction), float(brake), DIRECTION_SIGN[cmd.direction]]
+        msg.data = [float(cmd.speed_mps)]
         self._cmd_pub.publish(msg)
 
     def read_state(self):
@@ -42,13 +39,12 @@ class GazeboBackend:
         if self._odom_time is None or time.monotonic() - self._odom_time > self._odom_timeout_s:
             return None
 
-        speed = abs(self._velocity_x)
-        if speed <= self._standstill_speed_mps:
-            direction = self._cmd.direction
-        elif self._velocity_x > 0:
+        speed = self._velocity_x  # signed: negative = reverse
+        if abs(speed) <= self._standstill_speed_mps:
+            direction = "NEUTRAL"
+        elif speed > 0:
             direction = "FORWARD"
         else:
             direction = "REVERSE"
 
-        cmd = self._cmd
-        return VehicleState(speed, direction, cmd.traction, cmd.brake, cmd.emergency_stop)
+        return VehicleState(speed, direction)

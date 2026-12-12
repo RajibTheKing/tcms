@@ -26,13 +26,13 @@ class VcuNode(Node):
         self.create_service(ControlRequest, topics.CONTROL_REQUEST, self._on_request)
 
     def _on_state(self, msg):
-        state = models.VehicleState(msg.speed_mps, msg.direction, msg.traction, msg.brake, msg.emergency_stop)
+        state = models.VehicleState(msg.speed_mps, msg.direction)
         self._vcu.on_vehicle_state(state)
 
     def _on_command(self, msg):
-        self.get_logger().debug("command from %s: traction=%.2f brake=%.2f dir=%s" % (
-            msg.client_id, msg.traction, msg.brake, msg.direction))
-        cmd = models.Command(msg.traction, msg.brake, msg.direction)
+        self.get_logger().debug("command from %s: speed_mps=%.2f" % (
+            msg.client_id, msg.speed_mps))
+        cmd = models.Command(speed_mps=msg.speed_mps)
         if not self._vcu.on_command(msg.client_id, cmd):
             self.get_logger().debug("ignored command from non-holder %s" % msg.client_id,
                                     throttle_duration_sec=5.0)
@@ -53,10 +53,7 @@ class VcuNode(Node):
         command = VehicleCommand()
         command.source = vcu.source
         command.client_id = vcu.client_id
-        command.traction = cmd.traction
-        command.brake = cmd.brake
-        command.direction = cmd.direction
-        command.emergency_stop = cmd.emergency_stop
+        command.speed_mps = cmd.speed_mps
         self._command_pub.publish(command)
 
 

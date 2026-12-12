@@ -82,9 +82,7 @@ class GatewayNode(Node):
             return
         command = VehicleCommand()
         command.client_id = client_id
-        command.traction = cmd["traction"]
-        command.brake = cmd["brake"]
-        command.direction = cmd["direction"]
+        command.speed_mps = cmd["speed_mps"]
         self._command_pub.publish(command)
 
     def _ask_vcu(self, action, mode, client_id):

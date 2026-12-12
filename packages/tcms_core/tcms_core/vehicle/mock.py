@@ -23,13 +23,26 @@ class MockBackend:
         self._time = now
 
         cmd = self._cmd
-        traction, brake = (0.0, 1.0) if cmd.emergency_stop else (cmd.traction, cmd.brake)
+        target = cmd.speed_mps  # can be negative for reverse
 
-        if self._speed <= 0.001:
-            self._direction = cmd.direction  # the direction can only change when stopped
-        driving = cmd.direction == self._direction and cmd.direction != "NEUTRAL"
-        thrust = traction * self._max_accel if driving else 0.0
-        slowdown = brake * self._max_brake + self._drag
-        self._speed = max(0.0, self._speed + (thrust - slowdown) * dt)
+        # Direction follows the sign of the current speed
+        if self._speed > 0.001:
+            self._direction = "FORWARD"
+        elif self._speed < -0.001:
+            self._direction = "REVERSE"
+        else:
+            self._direction = "NEUTRAL"
 
-        return VehicleState(self._speed, self._direction, traction, brake, cmd.emergency_stop)
+        # Approach target speed (can be negative for reverse)
+        if target > self._speed:
+            self._speed = min(target, self._speed + self._max_accel * dt)
+        elif target < self._speed:
+            self._speed = max(target, self._speed - self._max_brake * dt)
+        else:
+            # Drag slows toward zero
+            if self._speed > 0:
+                self._speed = max(0.0, self._speed - self._drag * dt)
+            elif self._speed < 0:
+                self._speed = min(0.0, self._speed + self._drag * dt)
+
+        return VehicleState(self._speed, self._direction)

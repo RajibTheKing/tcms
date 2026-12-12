@@ -16,7 +16,7 @@ from .gazebo import GazeboBackend
 from .mock import MockBackend
 from .physical import PhysicalBackend
 
-EMERGENCY_BRAKE = Command(traction=0.0, brake=1.0, direction="NEUTRAL", emergency_stop=True)
+EMERGENCY_BRAKE = Command(speed_mps=0.0)
 
 
 def create_backend(node, cfg):
@@ -45,7 +45,7 @@ class VehicleAdapterNode(Node):
         self.create_timer(1.0 / cfg["rate_hz"], self._cycle)
 
     def _on_command(self, msg):
-        self._cmd = Command(msg.traction, msg.brake, msg.direction, msg.emergency_stop)
+        self._cmd = Command(speed_mps=msg.speed_mps)
         self._cmd_time = time.monotonic()
 
     def _cycle(self):
@@ -64,9 +64,6 @@ class VehicleAdapterNode(Node):
         msg.stamp = self.get_clock().now().to_msg()
         msg.speed_mps = float(state.speed_mps)
         msg.direction = state.direction
-        msg.traction = float(state.traction)
-        msg.brake = float(state.brake)
-        msg.emergency_stop = state.emergency_stop
         self._state_pub.publish(msg)
 
     def destroy_node(self):
