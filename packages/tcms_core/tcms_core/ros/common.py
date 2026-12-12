@@ -4,7 +4,7 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy
 
 # Vehicle side
 VEHICLE_STATE_RAW = "/vehicle/state"  # vehicle adapter -> vcu, monitor
-VEHICLE_COMMAND = "/tcms/vehicle_command"  # vcu -> vehicle adapter (published at a fixed rate)
+VEHICLE_COMMAND = "/tcms/vehicle_command"  # vcu -> vehicle adapter
 
 # TCMS internal
 COMMAND_IN = "/tcms/command_in"  # gateway -> vcu
