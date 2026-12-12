@@ -1,0 +1,51 @@
+# TCMS configuration, read by every node (path: $TCMS_CONFIG or this file).
+
+log_level: debug                 # debug | info | warn | error
+
+gateway:
+  router_bind: "tcp://*:5555"   # requests + commands
+  pub_bind: "tcp://*:5556"      # vehicle state + sensors (client derives it as port + 1)
+
+vcu:
+  rate_hz: 20
+  state_timeout_s: 0.5          # no vehicle feedback for this long -> brake
+  safe_brake: 0.5               # brake level when nobody is in control
+  standstill_speed_mps: 0.1
+  max_speed_mps: 10.0
+
+vehicle:
+  backend: mock                 # mock | gazebo | physical
+  rate_hz: 50
+  watchdog_s: 0.3               # VCU silent for this long -> emergency brake
+  mock:
+    max_accel: 0.8
+    max_brake: 1.2
+    drag: 0.05
+  gazebo:
+    cmd_topic: /vehicle/cmd
+    odom_topic: /vehicle/odom
+    odom_timeout_s: 0.5
+    standstill_speed_mps: 0.05
+  physical: {}
+
+monitor:
+  rate_hz: 10
+  timeout_s: 0.5
+
+# Each entry becomes one ROS2 node in its own process (see sensors/manager.py).
+# type: camera | imu. source_topic is where the vehicle (Gazebo bridge or real driver) publishes.
+sensors:
+  - name: FRONT_CAMERA
+    type: camera
+    source_topic: /vehicle/front_camera/image_raw
+    rate_hz: 15
+    jpeg_quality: 70
+  - name: REAR_CAMERA
+    type: camera
+    source_topic: /vehicle/rear_camera/image_raw
+    rate_hz: 15
+    jpeg_quality: 70
+  - name: IMU
+    type: imu
+    source_topic: /vehicle/imu
+    rate_hz: 50

@@ -1,0 +1,9 @@
+# Host networking: use this on the vehicle computer, or when the simulator (Gazebo + ros_gz_bridge)
+# runs on the same machine and must reach TCMS over ROS2/DDS.
+#   docker compose -f compose.yaml -f compose.host.yaml up -d
+# Needs Docker Compose >= 2.24. On Linux this works out of the box; on Docker Desktop enable
+# "host networking" in the settings first.
+services:
+  tcms:
+    network_mode: host
+    ports: !reset []

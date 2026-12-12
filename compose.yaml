@@ -1,0 +1,18 @@
+services:
+  tcms:
+    build: .
+    image: tcms:latest
+    restart: unless-stopped   # comes back after a crash or reboot (docker must be enabled at boot)
+    init: true                # reaps zombie processes, forwards signals
+    stop_signal: SIGINT       # ros2 launch shuts its nodes down cleanly on SIGINT
+    stop_grace_period: 10s
+    ports:
+      - "5555:5555"           # requests + commands
+      - "5556:5556"           # vehicle state + sensors
+    volumes:
+      # Edit config on the host; restart the container to apply.
+      - ./packages/tcms_core/config/tcms.yaml:/etc/tcms/tcms.yaml:ro
+    environment:
+      TCMS_CONFIG: /etc/tcms/tcms.yaml
+      ROS_DOMAIN_ID: "42"
+    # Real hardware (later): devices: ["/dev/video0:/dev/video0"], group_add: [video], ...

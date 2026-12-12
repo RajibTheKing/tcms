@@ -1,0 +1,7 @@
+# action: REQUEST_CONTROL | RELEASE_CONTROL | EMERGENCY_STOP | RESET_ESTOP
+string action
+string mode
+string client_id
+---
+bool ok
+string reason
