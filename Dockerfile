@@ -11,9 +11,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /ws
 
 # The ROS-free SDK first: it changes rarely, so this layer stays cached.
+# To force a re-copy/re-install of the SDK, rebuild with:
+#   --build-arg SDK_CACHEBUST=<new value>
+ARG SDK_CACHEBUST=1
+RUN test -n "$SDK_CACHEBUST"
 COPY packages/tcms packages/tcms
 RUN pip install --no-cache-dir --break-system-packages ./packages/tcms
 
+# To force a re-copy/re-build of the full packages tree, rebuild with:
+#   --build-arg PKGS_CACHEBUST=<new value>
+ARG PKGS_CACHEBUST=1
+RUN test -n "$PKGS_CACHEBUST"
 COPY packages packages
 RUN . /opt/ros/jazzy/setup.sh && colcon build --base-paths packages
 
