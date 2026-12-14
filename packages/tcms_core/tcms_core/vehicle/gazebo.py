@@ -26,7 +26,10 @@ import gi
 gi.require_version("Gst", "1.0")
 from gi.repository import GLib, Gst  # noqa: E402
 
+from sensor_msgs.msg import CompressedImage
+
 from ..models import Command, VehicleState
+from ..ros import common as topics
 
 # Gateway socket (JSON lines, one connection held open).
 # Override with GAZEBO_GATEWAY_HOST / GAZEBO_GATEWAY_PORT when the simulator
@@ -69,7 +72,7 @@ class Train:
         while True:
             try:
                 connection = socket.create_connection(GATEWAY, timeout=5.0)
-                # self._logger.info("gazebo: connected to gateway at %s:%d" % (GATEWAY[0], GATEWAY[1]))
+                # self._logger.debug("gazebo: connected to gateway at %s:%d" % (GATEWAY[0], GATEWAY[1]))
             except OSError as error:
                 self._logger.warning(
                     "gazebo: cannot connect to %s:%d (%s), retrying in %.1fs"
@@ -99,7 +102,7 @@ class Train:
                 return False
             self._lines.write(json.dumps({"speed": speed}).encode() + b"\n")
             self._lines.flush()
-        self._logger.info("gazebo: asked for %.2f m/s" % speed)
+        self._logger.debug("gazebo: asked for %.2f m/s" % speed)
         return True
 
     def _heard(self, message: dict) -> None:
@@ -107,15 +110,15 @@ class Train:
             if "hello" in message:
                 self.hello = message["hello"]
                 self.greeted.set()
-                self._logger.info("gazebo: greeted, %s" % self.hello)
+                self._logger.debug("gazebo: greeted, %s" % self.hello)
             elif "state" in message:
                 if self.state is None or message["state"]["session"] != self.state["session"]:
-                    self._logger.info("gazebo: run %s began" % message["state"]["session"])
+                    self._logger.debug("gazebo: run %s began" % message["state"]["session"])
                 self.state = message["state"]
                 self._state_time = time.monotonic()
             elif "ended" in message:
                 self.ended = message["ended"]["session"]
-                self._logger.info("gazebo: run %s ended" % self.ended)
+                self._logger.debug("gazebo: run %s ended" % self.ended)
             elif "refused" in message:
                 self.refused = message["refused"]
                 self._logger.warning("gazebo: refused, %s" % self.refused["why"])
@@ -144,13 +147,15 @@ class Camera:
     again whenever it ends (each run's end), as a network camera that drops
     out."""
 
-    def __init__(self, name: str, address: str, width: int = 640, height: int = 360) -> None:
+    def __init__(self, name: str, address: str, logger, width: int = 640, height: int = 360) -> None:
         self.name, self.address = name, address
         self._size = f"width={width},height={height}"
         self._lock = threading.Lock()
         self._picture: bytes | None = None
         self._times: collections.deque[float] = collections.deque(maxlen=60)
         self._pipeline = None
+        self._logger = logger
+        self._logger.debug("gazebo: camera %s opening RTSP stream %s" % (self.name, self.address))
         GLib.idle_add(self._open)
 
     def picture(self) -> bytes | None:
@@ -186,6 +191,7 @@ class Camera:
         with self._lock:
             self._picture = picture
             self._times.append(time.monotonic())
+        self._logger.debug("gazebo: camera %s got %d-byte JPEG" % (self.name, len(picture)))
         return Gst.FlowReturn.OK
 
     def _again(self, *_) -> None:
@@ -203,6 +209,8 @@ class GazeboBackend:
 
         self._train = Train(node.get_logger())
         self._cameras: dict[str, Camera] = {}
+        self._camera_pubs: dict = {}
+        self._camera_timer = None
 
         # Start GStreamer main loop in a thread.
         Gst.init(None)
@@ -218,12 +226,22 @@ class GazeboBackend:
         # to come up and keep retrying in the background.
         greeted = self._train.greeted.wait(timeout=30.0)
         if greeted:
-            node.get_logger().info("gazebo: gateway hello received, %d cameras" %
+            node.get_logger().debug("gazebo: gateway hello received, %d cameras" %
                                    len(self._train.hello.get("cameras", {})))
-            self._cameras = {
-                name: Camera(name, address)
-                for name, address in self._train.hello.get("cameras", {}).items()
-            }
+            self._camera_pubs = {}
+            for name, address in self._train.hello.get("cameras", {}).items():
+                # The gateway advertises cameras as rtsp://0.0.0.0:...; from
+                # inside this container we must reach them via host.docker.internal.
+                address = address.replace("0.0.0.0", _GATEWAY_HOST)
+                topic = topics.sensor_topic(name)
+                self._camera_pubs[name] = node.create_publisher(
+                    CompressedImage, topic, topics.SENSOR_QOS)
+                self._cameras[name] = Camera(name, address, node.get_logger())
+                node.get_logger().debug("gazebo: camera %s subscribed, publishing to %s" %
+                                       (name, topic))
+            # Publish the latest JPEG from each camera at 15 Hz.
+            self._camera_timer = node.create_timer(1.0 / 15.0, self._publish_cameras)
+            node.get_logger().debug("gazebo: camera publish timer started at 15 Hz")
         else:
             node.get_logger().warning("gazebo: no gateway hello within 30s; retrying in background")
 
@@ -249,3 +267,24 @@ class GazeboBackend:
             direction = "REVERSE"
 
         return VehicleState(speed, direction)
+
+    def _publish_cameras(self) -> None:
+        """Publish the latest JPEG from each camera as a CompressedImage ROS2 msg."""
+        stamp = self._node.get_clock().now().to_msg()
+        for name, camera in self._cameras.items():
+            picture = camera.picture()
+            if picture is None:
+                self._node.get_logger().debug(
+                    "gazebo: camera %s has no picture yet, skipping" % name)
+                continue
+            pub = self._camera_pubs.get(name)
+            if pub is None:
+                continue
+            msg = CompressedImage()
+            msg.header.stamp = stamp
+            msg.format = "jpeg"
+            msg.data = picture
+            pub.publish(msg)
+            self._node.get_logger().debug(
+                "gazebo: published %d-byte JPEG from camera %s on %s" %
+                (len(picture), name, topics.sensor_topic(name)))

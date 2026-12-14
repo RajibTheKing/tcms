@@ -51,12 +51,16 @@ class GatewayNode(Node):
         wire_topic = protocol.sensor_topic(name)
 
         def forward(msg):
+            self.get_logger().info(
+                "gateway: forwarding sensor %s (%d bytes) to ZeroMQ topic %s" %
+                (name, len(msg.data) if hasattr(msg, 'data') else 0, wire_topic))
             self._server.publish(wire_topic, convert(msg))
 
         return forward
 
     def _on_state(self, msg):
         self._server.publish(protocol.VEHICLE_STATE, conversions.vehicle_state_to_dict(msg))
+        self.get_logger().debug("gateway: forwarded vehicle state to ZeroMQ")
 
     # --- requests from clients (runs on the ZeroMQ thread) --------------------
 

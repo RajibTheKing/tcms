@@ -126,9 +126,11 @@ class TCMSClient:
         sock.setsockopt(zmq.RCVHWM, 20)  # a slow callback drops data instead of lagging
         sock.setsockopt(zmq.SUBSCRIBE, topic.encode())
         sock.connect(self._pub_endpoint)
+        print("client: subscribed to ZeroMQ topic %s on %s" % (topic, self._pub_endpoint), flush=True)
         while not self._closing:
             if sock.poll(100):
                 _, data = sock.recv_multipart()
+                print("client: received message on topic %s (%d bytes)" % (topic, len(data)), flush=True)
                 try:
                     callback(protocol.unpack(data))
                 except Exception:
