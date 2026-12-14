@@ -35,10 +35,10 @@ def test_mock_vehicle_accelerates_and_brakes(backend):
 
 
 def test_health_evaluation():
-    assert evaluate(0.1, 0.1, [], False, 0.5) == ("OK", [])
-    health, faults = evaluate(None, 0.9, ["SOME_FAULT"], True, 0.5)
+    assert evaluate([], False) == ("OK", [])
+    health, faults = evaluate(["SOME_FAULT"], True)
     assert health == "FAULT"
-    assert faults == ["VEHICLE_STATE_STALE", "VCU_STALE", "SOME_FAULT", "EMERGENCY_STOP"]
+    assert faults == ["SOME_FAULT", "EMERGENCY_STOP"]
 
 
 def test_image_to_jpeg_handles_row_padding():
