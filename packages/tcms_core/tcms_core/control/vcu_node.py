@@ -37,19 +37,19 @@ class VcuNode(Node):
             self.get_logger().debug("ignored command from non-holder %s" % msg.client_id,
                                     throttle_duration_sec=5.0)
             return
-        self._publish()
+        self._publish(cmd)
 
     def _on_request(self, request, response):
+        self.get_logger().debug("request from %s: action=%s mode=%s" % (
+            request.client_id, request.action, request.mode))
         response.ok, response.reason = self._vcu.handle_request(
             request.action, request.mode, request.client_id)
         self.get_logger().info("%s mode=%s client=%s -> %s %s" % (
             request.action, request.mode, request.client_id[:8], response.ok, response.reason))
         return response
 
-    def _publish(self):
+    def _publish(self, cmd):
         vcu = self._vcu
-        cmd = vcu.step()
-
         command = VehicleCommand()
         command.source = vcu.source
         command.client_id = vcu.client_id

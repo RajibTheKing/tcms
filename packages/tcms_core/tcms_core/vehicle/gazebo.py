@@ -1,45 +1,246 @@
-"""Gazebo vehicle, reached through ROS2 topics.
+"""Gazebo vehicle, reached through the gateway socket.
 
-ASSUMPTION - adapt to the real simulation interface (this is the only file that
-should need to change):
-  * commands go out as std_msgs/Float32MultiArray [speed_mps]
-  * the speed comes from nav_msgs/Odometry (twist.twist.linear.x)
-Bridge the Gazebo topics with ros_gz_bridge in the simulation's own launch file.
+The Gazebo simulation runs in another Docker container. This client talks to
+the gateway over a TCP socket (host/port from GAZEBO_GATEWAY_HOST and
+GAZEBO_GATEWAY_PORT, defaulting to host.docker.internal:8555), doing the two
+things every gateway client does:
+
+  * **The socket:** reads the gateway's JSON lines, keeps the latest of each
+    (hello, state, ended, refused), and sends the speeds asked for.
+  * **The cameras:** reads each camera's RTSP stream (from hello['cameras'])
+    and keeps its latest JPEG picture, like a network camera that drops out.
+
+The VehicleAdapterNode uses this via apply() / read_state().
 """
+from __future__ import annotations
+
+import collections
+import json
+import os
+import socket
+import threading
 import time
 
-from nav_msgs.msg import Odometry
-from std_msgs.msg import Float32MultiArray
+import gi
+
+gi.require_version("Gst", "1.0")
+from gi.repository import GLib, Gst  # noqa: E402
 
 from ..models import Command, VehicleState
+
+# Gateway socket (JSON lines, one connection held open).
+# Override with GAZEBO_GATEWAY_HOST / GAZEBO_GATEWAY_PORT when the simulator
+# runs on another container on the same host and host.docker.internal is not
+# reachable from this container (e.g. Docker Desktop bridge networking).
+_GATEWAY_HOST = os.environ.get("GAZEBO_GATEWAY_HOST", "host.docker.internal")
+_GATEWAY_PORT = int(os.environ.get("GAZEBO_GATEWAY_PORT", "8555"))
+GATEWAY = (_GATEWAY_HOST, _GATEWAY_PORT)
+
+# RTSP port for camera streams served by the gateway.
+# Override with GAZEBO_RTSP_PORT.
+RTSP_PORT = int(os.environ.get("GAZEBO_RTSP_PORT", "8554"))
+
+# Simulation tuning (used by the gateway to generate state + camera streams).
+STATE_HZ = 10.0      # state lines per simulated second
+BITRATE_KBPS = 4000  # each camera stream's bitrate, kbit/s
+
+# Reconnect backoff (seconds).
+_RECONNECT_BASE = 0.5
+_RECONNECT_MAX = 30.0
+
+
+class Train:
+    """The gateway's socket: what it said last, and the speeds to send."""
+
+    def __init__(self, logger) -> None:
+        self._logger = logger
+        self._lock = threading.Lock()
+        self._lines = None  # the connection, while there is one
+        self.greeted = threading.Event()
+        self.hello: dict = {}  # module, cameras
+        self.state: dict | None = None  # session, time, speed, pose
+        self.ended: int | None = None  # the session that ended last
+        self.refused: dict | None = None  # the last refusal: line, why
+        self._state_time: float | None = None  # when state was last received
+        self._backoff = _RECONNECT_BASE
+
+    def run(self) -> None:
+        """Hold one gateway connection; read lines; reconnect with backoff if it drops."""
+        while True:
+            try:
+                connection = socket.create_connection(GATEWAY, timeout=5.0)
+                # self._logger.info("gazebo: connected to gateway at %s:%d" % (GATEWAY[0], GATEWAY[1]))
+            except OSError as error:
+                self._logger.warning(
+                    "gazebo: cannot connect to %s:%d (%s), retrying in %.1fs"
+                    % (GATEWAY[0], GATEWAY[1], error, self._backoff))
+                time.sleep(self._backoff)
+                self._backoff = min(_RECONNECT_MAX, self._backoff * 2.0)
+                continue
+
+            # Connection succeeded: reset backoff and read lines.
+            self._backoff = _RECONNECT_BASE
+            lines = connection.makefile("rwb")
+            with self._lock:
+                self._lines = lines
+            try:
+                for line in lines:
+                    self._heard(json.loads(line))
+            except (OSError, ValueError) as error:
+                self._logger.warning("gazebo: gateway connection error: %s" % error)
+            with self._lock:
+                self._lines = None
+            # self._logger.warning("gazebo: the gateway went away; reconnecting")
+
+    def ask(self, speed: float) -> bool:
+        """Ask for a speed, m/s, backward where negative."""
+        with self._lock:
+            if self._lines is None:
+                return False
+            self._lines.write(json.dumps({"speed": speed}).encode() + b"\n")
+            self._lines.flush()
+        self._logger.info("gazebo: asked for %.2f m/s" % speed)
+        return True
+
+    def _heard(self, message: dict) -> None:
+        with self._lock:
+            if "hello" in message:
+                self.hello = message["hello"]
+                self.greeted.set()
+                self._logger.info("gazebo: greeted, %s" % self.hello)
+            elif "state" in message:
+                if self.state is None or message["state"]["session"] != self.state["session"]:
+                    self._logger.info("gazebo: run %s began" % message["state"]["session"])
+                self.state = message["state"]
+                self._state_time = time.monotonic()
+            elif "ended" in message:
+                self.ended = message["ended"]["session"]
+                self._logger.info("gazebo: run %s ended" % self.ended)
+            elif "refused" in message:
+                self.refused = message["refused"]
+                self._logger.warning("gazebo: refused, %s" % self.refused["why"])
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            running = self.state is not None and self.ended != self.state["session"]
+            return {
+                "connected": self._lines is not None,
+                "module": self.hello.get("module"),
+                "running": running,
+                "state": self.state,
+                "refused": self.refused,
+            }
+
+    def state_fresh(self, timeout_s: float) -> bool:
+        """True if a state message arrived within timeout_s seconds."""
+        with self._lock:
+            if self._state_time is None:
+                return False
+            return time.monotonic() - self._state_time <= timeout_s
+
+
+class Camera:
+    """A camera's stream, its latest picture kept as a small JPEG; read
+    again whenever it ends (each run's end), as a network camera that drops
+    out."""
+
+    def __init__(self, name: str, address: str, width: int = 640, height: int = 360) -> None:
+        self.name, self.address = name, address
+        self._size = f"width={width},height={height}"
+        self._lock = threading.Lock()
+        self._picture: bytes | None = None
+        self._times: collections.deque[float] = collections.deque(maxlen=60)
+        self._pipeline = None
+        GLib.idle_add(self._open)
+
+    def picture(self) -> bytes | None:
+        with self._lock:
+            return self._picture
+
+    def rate(self) -> float:
+        """Pictures a second, over the last second."""
+        now = time.monotonic()
+        with self._lock:
+            return float(sum(1 for t in self._times if now - t <= 1.0))
+
+    def _open(self) -> bool:
+        # address is a full RTSP URL (host:port). RTSP_PORT is the default port
+        # used by the gateway for camera streams.
+        self._pipeline = Gst.parse_launch(
+            f"rtspsrc location={self.address} protocols=tcp latency=0 ! "
+            "rtph264depay ! avdec_h264 ! videoconvert ! videoscale ! "
+            f"video/x-raw,{self._size} ! jpegenc quality=80 ! "
+            "appsink name=pictures emit-signals=true max-buffers=1 drop=true sync=false"
+        )
+        self._pipeline.get_by_name("pictures").connect("new-sample", self._on_picture)
+        bus = self._pipeline.get_bus()
+        bus.add_signal_watch()
+        bus.connect("message::eos", self._again)
+        bus.connect("message::error", self._again)
+        self._pipeline.set_state(Gst.State.PLAYING)
+        return False  # once
+
+    def _on_picture(self, sink) -> Gst.FlowReturn:
+        buffer = sink.emit("pull-sample").get_buffer()
+        picture = buffer.extract_dup(0, buffer.get_size())
+        with self._lock:
+            self._picture = picture
+            self._times.append(time.monotonic())
+        return Gst.FlowReturn.OK
+
+    def _again(self, *_) -> None:
+        self._pipeline.set_state(Gst.State.NULL)
+        GLib.timeout_add(1000, self._open)
 
 
 class GazeboBackend:
     def __init__(self, node, cmd_topic, odom_topic, odom_timeout_s, standstill_speed_mps):
-        self._cmd_pub = node.create_publisher(Float32MultiArray, cmd_topic, 1)
-        node.create_subscription(Odometry, odom_topic, self._on_odom, 1)
+        # ROS2 topic params are ignored: we use the gateway socket instead.
+        self._node = node
         self._odom_timeout_s = odom_timeout_s
         self._standstill_speed_mps = standstill_speed_mps
         self._cmd = Command()
-        self._velocity_x = 0.0
-        self._odom_time = None
 
-    def _on_odom(self, msg):
-        self._velocity_x = msg.twist.twist.linear.x
-        self._odom_time = time.monotonic()
+        self._train = Train(node.get_logger())
+        self._cameras: dict[str, Camera] = {}
+
+        # Start GStreamer main loop in a thread.
+        Gst.init(None)
+        self._glib_thread = threading.Thread(target=GLib.MainLoop().run, name="gst-main", daemon=True)
+        self._glib_thread.start()
+
+        # Start the gateway socket reader thread.
+        self._socket_thread = threading.Thread(target=self._train.run, name="gateway-socket", daemon=True)
+        self._socket_thread.start()
+
+        # Wait for the gateway to greet us so we know the camera addresses.
+        # Don't block forever: if the gateway is down we still want the node
+        # to come up and keep retrying in the background.
+        greeted = self._train.greeted.wait(timeout=30.0)
+        if greeted:
+            node.get_logger().info("gazebo: gateway hello received, %d cameras" %
+                                   len(self._train.hello.get("cameras", {})))
+            self._cameras = {
+                name: Camera(name, address)
+                for name, address in self._train.hello.get("cameras", {}).items()
+            }
+        else:
+            node.get_logger().warning("gazebo: no gateway hello within 30s; retrying in background")
 
     def apply(self, cmd):
         self._cmd = cmd
-        msg = Float32MultiArray()
-        msg.data = [float(cmd.speed_mps)]
-        self._cmd_pub.publish(msg)
+        self._train.ask(float(cmd.speed_mps))
 
     def read_state(self):
-        """None if the simulation has not reported recently."""
-        if self._odom_time is None or time.monotonic() - self._odom_time > self._odom_timeout_s:
+        """None if the gateway has not reported recently."""
+        if not self._train.state_fresh(self._odom_timeout_s):
             return None
 
-        speed = self._velocity_x  # signed: negative = reverse
+        state = self._train.state
+        if state is None:
+            return None
+
+        speed = float(state.get("speed", 0.0))  # signed: negative = reverse
         if abs(speed) <= self._standstill_speed_mps:
             direction = "NEUTRAL"
         elif speed > 0:

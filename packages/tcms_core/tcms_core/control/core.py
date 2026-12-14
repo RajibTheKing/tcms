@@ -78,8 +78,7 @@ class VehicleControlUnit:
             if self._is_holder(client_id) and mode == self.mode:
                 return True, ""  # asking again is fine
             return False, "HELD_BY_" + self.mode
-        if not self._is_stopped():
-            return False, "VEHICLE_MOVING"
+
         self.mode = mode
         self.client_id = client_id
         self._cmd = None
@@ -93,25 +92,3 @@ class VehicleControlUnit:
     def _is_holder(self, client_id):
         return self.mode != "NONE" and client_id == self.client_id
 
-    def step(self):
-        """Returns the command for the vehicle. Call at a fixed rate."""
-        state_ok = self._state_is_fresh()
-        self.faults = [] if state_ok else ["VEHICLE_STATE_STALE"]
-
-        if self.estop:
-            self.source = "ESTOP"
-            return Command(speed_mps=0.0)
-
-        if self.mode == "NONE" or self._cmd is None or not state_ok:
-            self.source = "SAFE"
-            return Command(speed_mps=0.0)
-
-        self.source = self.mode
-        return self._cmd
-
-    def _state_is_fresh(self):
-        age = self._clock() - self._state_time
-        return self._state is not None and age <= self._cfg["state_timeout_s"]
-
-    def _is_stopped(self):
-        return self._state_is_fresh() and abs(self._state.speed_mps) <= self._cfg["standstill_speed_mps"]

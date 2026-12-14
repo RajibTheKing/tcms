@@ -14,7 +14,7 @@ vcu:
   max_speed_mps: 10.0
 
 vehicle:
-  backend: mock                 # mock | gazebo | physical
+  backend: gazebo                 # mock | gazebo | physical
   rate_hz: 50
   mock:
     max_accel: 0.8

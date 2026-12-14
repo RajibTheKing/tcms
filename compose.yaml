@@ -15,4 +15,12 @@ services:
     environment:
       TCMS_CONFIG: /etc/tcms/tcms.yaml
       ROS_DOMAIN_ID: "42"
+      # Gazebo backend: point at the simulator/gateway container on the host.
+      # Set GAZEBO_GATEWAY_HOST to your host machine's IP when host.docker.internal
+      # is unreachable from this container (e.g. Docker Desktop bridge networking).
+      GAZEBO_GATEWAY_HOST: "host.docker.internal"
+      GAZEBO_GATEWAY_PORT: "8555"
+      GAZEBO_RTSP_PORT: "8554"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     # Real hardware (later): devices: ["/dev/video0:/dev/video0"], group_add: [video], ...

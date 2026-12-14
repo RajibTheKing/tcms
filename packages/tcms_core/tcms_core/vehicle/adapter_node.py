@@ -40,12 +40,16 @@ class VehicleAdapterNode(Node):
         self.create_timer(1.0 / cfg["rate_hz"], self._cycle)
 
     def _on_command(self, msg):
+        self.get_logger().debug("command from %s: speed_mps=%.2f" % (
+            msg.client_id, msg.speed_mps))
         cmd = Command(speed_mps=msg.speed_mps)
         self._backend.apply(cmd)
 
     def _cycle(self):
         state = self._backend.read_state()
+        # self.get_logger().debug("raw vehicle state: speed_mps=%.2f" % (state.speed_mps if state else float("nan")))
         if state is None:
+            # self.get_logger().warning("no vehicle state received; publishing nothing")
             return  # no feedback from the vehicle: stay silent, the VCU and monitor notice
 
         msg = VehicleState()
