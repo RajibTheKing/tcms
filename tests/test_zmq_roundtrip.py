@@ -66,7 +66,7 @@ def test_control_command_and_publish_roundtrip(stack):
     got = []
     with TCMSClient(endpoint) as client:
         client.subscribe("VEHICLE_STATE", got.append)
-        client.sensors.subscribe("front_camera", got.append)
+        client.sensors.subscribe("front", got.append)
         assert client.request_control("MANUAL")
 
         with TCMSClient(endpoint) as other:
@@ -83,7 +83,7 @@ def test_control_command_and_publish_roundtrip(stack):
         # PUB/SUB has a join delay: keep publishing until the client sees data.
         def published():
             server.publish("VEHICLE_STATE", {"speed_mps": 1.0})
-            server.publish(protocol.sensor_topic("FRONT_CAMERA"), {"data": b"\xff\xd8"})
+            server.publish(protocol.sensor_topic("front"), {"data": b"\xff\xd8"})
             return len(got) >= 2
         assert wait_for(published)
         assert {"speed_mps": 1.0} in got and {"data": b"\xff\xd8"} in got

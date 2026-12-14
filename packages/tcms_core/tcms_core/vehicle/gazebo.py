@@ -191,7 +191,6 @@ class Camera:
         with self._lock:
             self._picture = picture
             self._times.append(time.monotonic())
-        self._logger.debug("gazebo: camera %s got %d-byte JPEG" % (self.name, len(picture)))
         return Gst.FlowReturn.OK
 
     def _again(self, *_) -> None:
@@ -274,8 +273,6 @@ class GazeboBackend:
         for name, camera in self._cameras.items():
             picture = camera.picture()
             if picture is None:
-                self._node.get_logger().debug(
-                    "gazebo: camera %s has no picture yet, skipping" % name)
                 continue
             pub = self._camera_pubs.get(name)
             if pub is None:
@@ -285,6 +282,3 @@ class GazeboBackend:
             msg.format = "jpeg"
             msg.data = picture
             pub.publish(msg)
-            self._node.get_logger().debug(
-                "gazebo: published %d-byte JPEG from camera %s on %s" %
-                (len(picture), name, topics.sensor_topic(name)))

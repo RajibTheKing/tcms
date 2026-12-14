@@ -34,7 +34,7 @@ tcms.connect()
 if tcms.request_control("MANUAL"):
     tcms.send_command({"traction": 0.4, "brake": 0.0, "direction": "FORWARD"})  # stays active until changed
 tcms.subscribe("VEHICLE_STATE", callback=on_vehicle_state)
-tcms.sensors.subscribe("FRONT_CAMERA", callback=on_front_camera)
+tcms.sensors.subscribe("front", callback=on_front_camera)
 ```
 
 Each `subscribe` starts its own thread and runs your callback there, so keep callbacks short and thread-safe.

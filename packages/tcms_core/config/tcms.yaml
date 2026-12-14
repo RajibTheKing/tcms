@@ -34,12 +34,12 @@ monitor:
 # Each entry becomes one ROS2 node in its own process (see sensors/manager.py).
 # type: camera | imu. source_topic is where the vehicle (Gazebo bridge or real driver) publishes.
 sensors:
-  - name: FRONT_CAMERA
+  - name: front
     type: camera
     source_topic: /vehicle/front_camera/image_raw
     rate_hz: 15
     jpeg_quality: 70
-  - name: REAR_CAMERA
+  - name: rear
     type: camera
     source_topic: /vehicle/rear_camera/image_raw
     rate_hz: 15
