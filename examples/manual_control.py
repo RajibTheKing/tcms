@@ -2,10 +2,41 @@
 
 Usage: python examples/manual_control.py [tcp://localhost:5555]
 No ROS2 needed, only `pip install packages/tcms`.
+
+Camera frames are appended raw to a single .h264 file per camera.
+Each run gets a timestamped filename so runs never overwrite each other:
+
+    captured_videos/front_20261214_183022.h264
+    captured_videos/rear_20261214_183022.h264
+
+Each access unit is written with a leading Annex B start code so the file is
+decodable by ffplay from any point. Recording starts at the next H.264
+keyframe with SPS/PPS. Play with
+`ffplay -f h264 -framerate 15 captured_videos/front_TIMESTAMP.h264`,
+using the source's actual frame rate. Raw H.264 has no timestamps, and dropped
+messages can cause corruption until the next keyframe; this is not a lossless
+recording transport. Other camera formats are not supported by this example.
 """
+import atexit
+import os
 import sys
 import time
+from datetime import datetime
 from tcms import TCMSClient
+
+FRAME_DIR = "captured_videos"
+TIMESTAMP = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+_front_file = None
+_rear_file = None
+
+
+def _open_camera_file(name):
+    os.makedirs(FRAME_DIR, exist_ok=True)
+    path = os.path.join(FRAME_DIR, "%s_%s.h264" % (name, TIMESTAMP))
+    f = open(path, "ab")
+    print("recording %s camera -> %s" % (name, path))
+    return f
 
 
 def on_vehicle_state(state):
@@ -13,40 +44,38 @@ def on_vehicle_state(state):
         state["speed_mps"], state["direction"], state["authority"], state["health"], state["faults"]))
 
 
+def _record_camera(frame, name, output):
+    if frame["format"].lower() != "h264":
+        raise ValueError("camera %s: expected h264, got %s" % (name, frame["format"]))
+    data = frame["data"]
+    if output is None:
+        output = _open_camera_file(name)
+    output.write(data)
+    output.flush()
+    return output
+
+
 def on_front_camera(frame):
-    if not hasattr(on_front_camera, "count"):
-        on_front_camera.count = 0
-        on_front_camera.bytes = 0
-        on_front_camera.format = None
-        on_front_camera.last_print = 0.0
-    on_front_camera.count += 1
-    on_front_camera.bytes += len(frame["data"])
-    on_front_camera.format = frame["format"]
-    now = time.monotonic()
-    if now - on_front_camera.last_print >= 1.0:
-        print("front camera: %d frames in last 1s, %d bytes/s, format=%s" % (
-            on_front_camera.count, on_front_camera.bytes, on_front_camera.format))
-        on_front_camera.count = 0
-        on_front_camera.bytes = 0
-        on_front_camera.last_print = now
+    global _front_file
+    _front_file = _record_camera(frame, "front", _front_file)
 
 
 def on_rear_camera(frame):
-    if not hasattr(on_rear_camera, "count"):
-        on_rear_camera.count = 0
-        on_rear_camera.bytes = 0
-        on_rear_camera.format = None
-        on_rear_camera.last_print = 0.0
-    on_rear_camera.count += 1
-    on_rear_camera.bytes += len(frame["data"])
-    on_rear_camera.format = frame["format"]
-    now = time.monotonic()
-    if now - on_rear_camera.last_print >= 1.0:
-        print("rear camera: %d frames in last 1s, %d bytes/s, format=%s" % (
-            on_rear_camera.count, on_rear_camera.bytes, on_rear_camera.format))
-        on_rear_camera.count = 0
-        on_rear_camera.bytes = 0
-        on_rear_camera.last_print = now
+    global _rear_file
+    _rear_file = _record_camera(frame, "rear", _rear_file)
+
+
+def _close_files():
+    global _front_file, _rear_file
+    if _front_file is not None:
+        _front_file.close()
+        _front_file = None
+    if _rear_file is not None:
+        _rear_file.close()
+        _rear_file = None
+
+
+atexit.register(_close_files)
 
 
 def main():

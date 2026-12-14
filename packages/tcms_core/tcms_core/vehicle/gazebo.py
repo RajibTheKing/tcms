@@ -8,7 +8,7 @@ things every gateway client does:
   * **The socket:** reads the gateway's JSON lines, keeps the latest of each
     (hello, state, ended, refused), and sends the speeds asked for.
   * **The cameras:** reads each camera's RTSP stream (from hello['cameras'])
-    and keeps its latest JPEG picture, like a network camera that drops out.
+    and keeps its latest H.264 picture, like a network camera that drops out.
 
 The VehicleAdapterNode uses this via apply() / read_state().
 """
@@ -143,13 +143,14 @@ class Train:
 
 
 class Camera:
-    """A camera's stream, its latest picture kept as a small JPEG; read
+    """A camera's stream, its latest picture kept as H.264 bytes; read
     again whenever it ends (each run's end), as a network camera that drops
     out."""
 
-    def __init__(self, name: str, address: str, logger, width: int = 640, height: int = 360) -> None:
+    def __init__(self, name: str, address: str, logger, on_picture, width: int = 640, height: int = 360) -> None:
         self.name, self.address = name, address
         self._size = f"width={width},height={height}"
+        self._publish = on_picture
         self._lock = threading.Lock()
         self._picture: bytes | None = None
         self._times: collections.deque[float] = collections.deque(maxlen=60)
@@ -171,10 +172,20 @@ class Camera:
     def _open(self) -> bool:
         # address is a full RTSP URL (host:port). RTSP_PORT is the default port
         # used by the gateway for camera streams.
+        #
+        # The gateway already serves H.264 over RTSP, so we depay the RTP H.264
+        # payload and parse it into Annex B access units, repeating SPS/PPS with
+        # every access unit so clients (and ffplay) can start decoding at any point.
+        #
+        # NOTE (width/height): with pure H.264 passthrough the resolution is that of
+        # the gateway's RTSP stream; width/height are accepted as the target size and
+        # are best enforced at the gateway/source.  To force a resolution inside this
+        # container instead, replace the pipeline with a decode->videoscale->
+        # video/x-raw,width=W,height=H->x264enc chain (higher CPU, generation loss).
         self._pipeline = Gst.parse_launch(
             f"rtspsrc location={self.address} protocols=tcp latency=0 ! "
-            "rtph264depay ! avdec_h264 ! videoconvert ! videoscale ! "
-            f"video/x-raw,{self._size} ! jpegenc quality=80 ! "
+            "rtph264depay ! h264parse config-interval=0 ! "
+            "video/x-h264,stream-format=byte-stream,alignment=au ! "
             "appsink name=pictures emit-signals=true max-buffers=1 drop=true sync=false"
         )
         self._pipeline.get_by_name("pictures").connect("new-sample", self._on_picture)
@@ -191,9 +202,13 @@ class Camera:
         with self._lock:
             self._picture = picture
             self._times.append(time.monotonic())
+        self._publish(picture)
         return Gst.FlowReturn.OK
 
-    def _again(self, *_) -> None:
+    def _again(self, _bus, message) -> None:
+        if message.type == Gst.MessageType.ERROR:
+            error, debug = message.parse_error()
+            self._logger.error("gazebo: camera %s pipeline error: %s (%s)" % (self.name, error, debug))
         self._pipeline.set_state(Gst.State.NULL)
         GLib.timeout_add(1000, self._open)
 
@@ -209,7 +224,6 @@ class GazeboBackend:
         self._train = Train(node.get_logger())
         self._cameras: dict[str, Camera] = {}
         self._camera_pubs: dict = {}
-        self._camera_timer = None
 
         # Start GStreamer main loop in a thread.
         Gst.init(None)
@@ -235,12 +249,11 @@ class GazeboBackend:
                 topic = topics.sensor_topic(name)
                 self._camera_pubs[name] = node.create_publisher(
                     CompressedImage, topic, topics.SENSOR_QOS)
-                self._cameras[name] = Camera(name, address, node.get_logger())
+                self._cameras[name] = Camera(
+                    name, address, node.get_logger(),
+                    lambda picture, name=name: self._publish_camera(name, picture))
                 node.get_logger().debug("gazebo: camera %s subscribed, publishing to %s" %
                                        (name, topic))
-            # Publish the latest JPEG from each camera at 15 Hz.
-            self._camera_timer = node.create_timer(1.0 / 15.0, self._publish_cameras)
-            node.get_logger().debug("gazebo: camera publish timer started at 15 Hz")
         else:
             node.get_logger().warning("gazebo: no gateway hello within 30s; retrying in background")
 
@@ -267,18 +280,11 @@ class GazeboBackend:
 
         return VehicleState(speed, direction)
 
-    def _publish_cameras(self) -> None:
-        """Publish the latest JPEG from each camera as a CompressedImage ROS2 msg."""
+    def _publish_camera(self, name: str, picture: bytes) -> None:
+        """Publish each H.264 access unit once, in stream order."""
         stamp = self._node.get_clock().now().to_msg()
-        for name, camera in self._cameras.items():
-            picture = camera.picture()
-            if picture is None:
-                continue
-            pub = self._camera_pubs.get(name)
-            if pub is None:
-                continue
-            msg = CompressedImage()
-            msg.header.stamp = stamp
-            msg.format = "jpeg"
-            msg.data = picture
-            pub.publish(msg)
+        msg = CompressedImage()
+        msg.header.stamp = stamp
+        msg.format = "h264"
+        msg.data = picture
+        self._camera_pubs[name].publish(msg)
