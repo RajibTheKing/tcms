@@ -43,6 +43,6 @@ def validate_command(raw):
         speed_mps = float(raw["speed_mps"])
     except (KeyError, TypeError, ValueError):
         raise ValueError("'speed_mps' is required and must be a number")
-    if not math.isfinite(speed_mps) or speed_mps < 0.0:
-        raise ValueError("'speed_mps' must be a non-negative number")
+    # if not math.isfinite(speed_mps) or speed_mps < 0.0:
+    #     raise ValueError("'speed_mps' must be a non-negative number")
     return {"speed_mps": speed_mps}

@@ -130,7 +130,7 @@ class TCMSClient:
         while not self._closing:
             if sock.poll(100):
                 _, data = sock.recv_multipart()
-                print("client: received message on topic %s (%d bytes)" % (topic, len(data)), flush=True)
+                # print("client: received message on topic %s (%d bytes)" % (topic, len(data)), flush=True)
                 try:
                     callback(protocol.unpack(data))
                 except Exception:
